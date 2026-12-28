@@ -1,0 +1,56 @@
+name: Deploy 考公脑库 to GitHub Pages
+on:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 解开overlay包
+        run: |
+          if [ ! -d web ]; then unzip -o overlay.zip; fi
+          ls web build data2027
+      - name: 合并题库分卷
+        run: python3 assemble_db.py
+      - name: 组装站点骨架
+        run: |
+          mkdir -p _site/data _site/2027img
+          cp web/index.html web/app.js web/style.css web/shim.js web/config.js web/sw.js web/exam2027.js web/LICENSE _site/
+          cp -r "90-图片" _site/
+      - name: 导出题库分片
+        run: python3 build/export_data.py --db kaogong.db --out _site/data
+      - name: 合并2027国考三套
+        run: python3 build/merge2027.py --src data2027/q-2027guokao.json --out _site/data
+      - name: 解码2027配图
+        run: python3 build/decode2027img.py --src data2027 --out _site/2027img
+      - name: 校验题量
+        run: |
+          python3 - <<'PY'
+          import gzip, json, os
+          meta = json.load(gzip.open("_site/data/meta.json.gz", "rt", encoding="utf-8"))
+          print("meta total", len(meta))
+          assert len(meta) == 27901, len(meta)
+          print("2027img files", len(os.listdir("_site/2027img")))
+          PY
+          du -sh _site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
